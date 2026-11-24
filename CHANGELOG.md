@@ -9,6 +9,7 @@
 
 ### Bugfixes
 
+- Move the cursor highlight with the calendar when scrolling dates.
 - Preserve calendar scroll when opening an Org entry and returning.
 - Keep the timed grid's scroll position when selecting the day rail.
 

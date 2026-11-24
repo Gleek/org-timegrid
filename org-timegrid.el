@@ -240,13 +240,11 @@ LANE picks between blocks overlapping that slot, and defaults to zero."
           selected))
   (org-timegrid--cursor))
 
-(defun org-timegrid--reload-state (week-start &optional state)
-  "Reload WEEK-START from the backend, keeping cursor and selection.
-Navigation and refresh drop preview and history, but they must not throw
-the cursor back to today, and they must not clear the selection: every
-edit refreshes, so a cleared selection would make repeated keyboard
-nudges of one block impossible.  A selection that no longer resolves
-after the reload is dropped.  Use STATE when already fetched."
+(defun org-timegrid--reload-state (week-start &optional state reselect)
+  "Reload WEEK-START from the backend, or use the prefetched STATE.
+Keep the cursor position and any selection that still resolves so repeated
+edits can act on the same block.  When RESELECT is non-nil, resolve the
+selection at the cursor's column in the new range."
   (let ((cursor (org-timegrid--calendar-state-cursor org-timegrid--state))
         (visible (org-timegrid--calendar-state-cursor-visible
                   org-timegrid--state))
@@ -261,12 +259,13 @@ after the reload is dropped.  Use STATE when already fetched."
             (org-timegrid--calendar-state-cursor-visible org-timegrid--state)
             visible
             (org-timegrid--calendar-state-selected-id org-timegrid--state)
-            (and (org-timegrid--block selected) selected)
+            (and (not reselect) (org-timegrid--block selected) selected)
             (org-timegrid--calendar-state-mark org-timegrid--state) mark
             (org-timegrid--calendar-state-region-active org-timegrid--state)
             region-active)
-      ;; Heading edits can change position-based IDs.  Select at the cursor.
-      (when (and selected (not (org-timegrid--selected-id)))
+      ;; Date navigation changes the cursor's date.  Heading edits can
+      ;; invalidate position-based IDs.  In both cases, select at the cursor.
+      (when (or reselect (and selected (not (org-timegrid--selected-id))))
         (let ((day (org-timegrid--cursor-state-day cursor))
               (lane (org-timegrid--cursor-state-lane cursor)))
           (if (eq (org-timegrid--cursor-state-surface cursor) 'rail)
@@ -2445,10 +2444,11 @@ not hold for a buffer made of tall image glyphs."
         minor-mode-overriding-map-alist))
 
 (defun org-timegrid-shift-week (days)
-  "Move the SVG week by DAYS, preserving vertical scroll position."
+  "Move the calendar and cursor by DAYS, preserving vertical scroll."
   (org-timegrid--with-update 'preserve
     (org-timegrid--reload-state
-     (+ (org-timegrid--calendar-state-week-start org-timegrid--state) days))))
+     (+ (org-timegrid--calendar-state-week-start org-timegrid--state) days)
+     nil t)))
 
 (defun org-timegrid-previous-week ()
   "Show the previous week."

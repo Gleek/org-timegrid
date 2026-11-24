@@ -807,6 +807,32 @@
           (should (= range (org-timegrid--calendar-state-week-start org-timegrid--state)))
           (should refreshed))))))
 
+(ert-deftest org-timegrid-test-date-navigation-moves-cursor-highlight ()
+  (with-temp-buffer
+    (let ((org-timegrid-days 7)
+          (range 700000))
+      (cl-letf (((symbol-function 'org-timegrid--load-state)
+                 (lambda (start)
+                   (org-timegrid--calendar-state-create
+                    :week-start start
+                    :blocks (list (org-timegrid-block-create
+                                   :id 'event :day (- (+ range 2) start)
+                                   :start 840 :end 900)))))
+                ((symbol-function 'org-timegrid--refresh) #'ignore)
+                ((symbol-function 'org-timegrid--schedule-prewarm) #'ignore))
+        (setq-local org-timegrid--state (org-timegrid--load-state range))
+        (org-timegrid--set-cursor 2 840)
+        (setf (org-timegrid--calendar-state-cursor-visible org-timegrid--state) t)
+        (should (eq (org-timegrid--selected-id) 'event))
+        (org-timegrid-forward-day)
+        (should (= (org-timegrid--cursor-calendar-minute)
+                   (+ (* (+ range 3) 1440) 840)))
+        (should (org-timegrid--cursor-visible-p))
+        (should (org-timegrid--block 'event))
+        (should-not (org-timegrid--selected-id))
+        (org-timegrid-backward-day)
+        (should (eq (org-timegrid--selected-id) 'event))))))
+
 (ert-deftest org-timegrid-test-refresh-preserves-displayed-range-and-scroll ()
   (with-temp-buffer
     (let* ((range 700000)
