@@ -42,6 +42,85 @@
       (search-forward "* Other")
       (should (org-timegrid-org--repeater-history-p)))))
 
+(ert-deftest org-timegrid-history-quick-add-preserves-active-repeater ()
+  (dolist (history '(active stopped disabled))
+    (org-timegrid-history-test--with-entry
+      (when (eq history 'stopped) (insert "<2026-10-02 Fri 17:00>\n"))
+      (let ((start (org-timegrid-history-test--minute 3 18))
+            (entry (cons "Walk" (copy-marker (point-min))))
+            (before (buffer-string))
+            (org-timegrid-org-repeater-history (not (eq history 'disabled)))
+            (org-timegrid-org-show-repeaters nil)
+            (org-timegrid-org-filter-function #'org-timegrid-org-default-filter))
+        (cl-letf (((symbol-function 'org-timegrid-org--list-events) #'ignore)
+                  ((symbol-function 'org-timegrid-org--refresh-clocks) #'ignore)
+                  ((symbol-function 'read-char-choice)
+                   (lambda (&rest _) (ert-fail "Adding a block prompted"))))
+          (org-timegrid-org-quick-add entry start))
+        (let ((org-timegrid-org-show-repeaters t))
+          (should (= (length (org-timegrid-org--buffer-events))
+                     (pcase history ('active 4) ('stopped 3) ('disabled 2))))
+          (should
+           (equal (sort (mapcar #'org-timegrid-event-start
+                                (org-timegrid-history-test--events))
+                        #'<)
+                  (append (list (org-timegrid-history-test--minute 1 17)
+                                (org-timegrid-history-test--minute 2 17))
+                          (if (eq history 'stopped) (list start)
+                            (list (org-timegrid-history-test--minute 3 17)
+                                  start
+                                  (org-timegrid-history-test--minute 4 17)
+                                  (org-timegrid-history-test--minute 5 17)))))))
+        (org-timegrid-org--undo nil nil)
+        (should (equal before (buffer-string)))))))
+
+(ert-deftest org-timegrid-history-add-keeps-weekly-cadence-between-occurrences ()
+  (org-timegrid-history-test--with-entry
+    (goto-char (point-max))
+    (forward-line -1)
+    (delete-region (point) (point-max))
+    (insert "<2026-10-01 Thu 17:00-17:30 ++1w>\n"
+            "<2026-10-12 Mon 15:00 +1w>\n")
+    (let* ((start (org-timegrid-history-test--minute 4 18))
+           (end (+ start 45)))
+      (org-timegrid-org--create-event "Walk" start end nil
+                                      (copy-marker (point-min)) 'timed)
+      (let ((events (mapcan (lambda (event)
+                              (org-timegrid-org--expand-event
+                               event (org-timegrid-history-test--minute 1 0)
+                               (org-timegrid-history-test--minute 19 0)))
+                            (org-timegrid-org--buffer-events))))
+        (should (equal (sort (mapcar #'org-timegrid-event-start events) #'<)
+                       (list (org-timegrid-history-test--minute 1 17)
+                             start
+                             (org-timegrid-history-test--minute 8 17)
+                             (org-timegrid-history-test--minute 12 15))))
+        (let ((resume (seq-find
+                       (lambda (event)
+                         (= (org-timegrid-event-start event)
+                            (org-timegrid-history-test--minute 8 17)))
+                       events)))
+          (should (eq (plist-get (org-timegrid-event-metadata resume) :repeater-type)
+                      'catch-up)))))))
+
+(ert-deftest org-timegrid-history-add-to-hourly-planning-anchor ()
+  (org-timegrid-history-test--with-entry
+    (goto-char (point-min))
+    (forward-line 1)
+    (delete-region (point) (point-max))
+    (insert "SCHEDULED: <2026-10-01 Thu 17:00-17:30 +1h>\n")
+    (let* ((start (org-timegrid-history-test--minute 1 17))
+           (end (+ start 75)))
+      (org-timegrid-org--create-event "Walk" start end nil
+                                      (copy-marker (point-min)) 'timed)
+      (should
+       (equal (mapcar (lambda (event)
+                        (cons (org-timegrid-event-start event) (org-timegrid-event-end event)))
+                      (seq-take (org-timegrid-history-test--events) 4))
+              (list (cons start end) (cons start (+ start 30))
+                    (cons (+ start 60) (+ start 90))
+                    (cons (+ start 120) (+ start 150))))))))
+
 (ert-deftest org-timegrid-history-future-and-consecutive-edits ()
   (org-timegrid-history-test--with-entry
     (let ((event (nth 2 (org-timegrid-history-test--events))) (prompts 0))
@@ -317,4 +396,7 @@
          (start (+ 1000000 (* 60 150000)))
          (events (org-timegrid-org--expand-event event start (+ start 120))))
     (should (equal (mapcar #'org-timegrid-event-start events)
-                   (list (- start 120) (- start 60) start (+ start 60))))))
+                   (list (- start 120) (- start 60) start (+ start 60))))
+    (should (equal (mapcar #'org-timegrid-event-start
+                           (org-timegrid-org--expand-event event (1+ start) nil))
+                   (list (+ start 60))))))

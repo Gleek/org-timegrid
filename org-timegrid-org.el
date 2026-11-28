@@ -109,26 +109,35 @@ This convention applies only to Timegrid, not Org Agenda.")
     (if value (equal (downcase value) "t")
       org-timegrid-org-repeater-history)))
 
+(defun org-timegrid-org--history-boundary (start unit)
+  "Return the cutoff at START for a repeater of UNIT."
+  (if (eq unit 'hour) start (* 1440 (floor start 1440))))
+
 (defun org-timegrid-org--history-events (events)
   "Annotate EVENTS with schedule cutoffs and edit preparation."
   (when (cl-some (lambda (event)
                    (plist-get (org-timegrid-event-metadata event) :repeater-type))
                  events)
     (let ((ordered (sort (copy-sequence events)
-                         (lambda (a b) (< (org-timegrid-event-start a)
-                                          (org-timegrid-event-start b))))))
+                         (lambda (a b)
+                           (let ((start-a (org-timegrid-event-start a))
+                                 (start-b (org-timegrid-event-start b)))
+                             (if (= start-a start-b)
+                                 (and (plist-get (org-timegrid-event-metadata a) :repeater-type)
+                                      (not (plist-get (org-timegrid-event-metadata b) :repeater-type)))
+                               (< start-a start-b)))))))
       (cl-loop for tail on ordered
                for event = (car tail)
                for next = (cadr tail)
                for metadata = (org-timegrid-event-metadata event)
+               for cutoff = (and next (org-timegrid-event-start next))
                do (setf (plist-get metadata :history) t
                         (plist-get metadata :prepare-edit)
                         #'org-timegrid-org--prepare-history-edit
                         (plist-get metadata :history-until)
-                        (and next
-                             (if (eq (plist-get metadata :repeater-unit) 'hour)
-                                 (org-timegrid-event-start next)
-                               (* 1440 (floor (org-timegrid-event-start next) 1440))))
+                        (and cutoff (plist-get metadata :repeater-type)
+                             (org-timegrid-org--history-boundary
+                              cutoff (plist-get metadata :repeater-unit)))
                         (org-timegrid-event-metadata event) metadata))))
   events)
 
@@ -531,6 +540,37 @@ Return markers for its beginning and the position selected by `%?'."
   (org-clock-update-time-maybe)
   (forward-line 1))
 
+(defun org-timegrid-org--parse-heading-at-point ()
+  "Parse the current Org heading for access to its section and title."
+  (save-restriction
+    (org-narrow-to-subtree)
+    (car (org-element-contents (org-element-parse-buffer)))))
+
+(defun org-timegrid-org--preserve-repeat-after-add (start)
+  "Return timestamps preserving the current heading's repeater at START."
+  (when (org-timegrid-org--repeater-history-p)
+    ;; A hidden repeater can still be cut off by a new timestamp.
+    (let ((org-timegrid-org-show-repeaters t))
+      (seq-some
+       (lambda (event)
+         (when-let* ((metadata (org-timegrid-event-metadata event))
+                     (unit (plist-get metadata :repeater-unit))
+                     ((> (or (plist-get metadata :repeater-value) 0) 0))
+                     ((<= (org-timegrid-event-start event) start))
+                     (cutoff (org-timegrid-org--history-boundary start unit))
+                     (first (car (org-timegrid-org--expand-event event cutoff nil))))
+           (let* ((single (= cutoff (org-timegrid-org--history-boundary
+                                     (org-timegrid-event-start first) unit)))
+                  (resume (and single (org-timegrid-org--next-occurrence first)))
+                  (timestamp (org-timegrid-org--timestamp-at-marker
+                              (plist-get (org-timegrid-event-source event) :marker))))
+             (cons (org-timegrid-org--history-occurrence first timestamp single)
+                   (when resume
+                     (list (org-timegrid-org--history-occurrence resume timestamp)))))))
+       (org-timegrid-org--headline-schedule
+        (or buffer-file-name (buffer-name))
+        (org-timegrid-org--parse-heading-at-point) t)))))
+
 (defun org-timegrid-org--add-range (record start end &optional all-day clock)
   "Add START through END to the heading identified by RECORD.
 RECORD is a heading marker or an event source retained while cutting.
@@ -540,12 +580,16 @@ CLOCK inserts a finished clock using Org's drawer settings."
     (org-back-to-heading t)
     (if clock
         (org-timegrid-org--insert-clock start end)
-      (org-end-of-meta-data t)
-      (unless (bolp) (insert "\n"))
-      (insert (if all-day
-                  (org-timegrid-org--format-all-day-range start end)
-                (org-timegrid-org--format-range start end))
-              "\n"))))
+      (let ((preserved (save-excursion
+                         (org-timegrid-org--preserve-repeat-after-add start))))
+        (org-end-of-meta-data t)
+        (unless (bolp) (insert "\n"))
+        (insert (if all-day
+                    (org-timegrid-org--format-all-day-range start end)
+                  (org-timegrid-org--format-range start end))
+                "\n")
+        (dolist (timestamp preserved)
+          (insert timestamp "\n"))))))
 
 (defun org-timegrid-org--create-event
     (title start end &optional source target time-kind)
@@ -1079,30 +1123,29 @@ ALL-DAY selects date-only output; CANCELLED makes the timestamp inactive."
   (when (and all-day (not (org-timegrid-org--all-day-range-p start end)))
     (user-error "All-day ranges must span whole days")))
 
+(defun org-timegrid-org--history-occurrence (event timestamp &optional single)
+  "Format EVENT's occurrence using TIMESTAMP, dropping recurrence if SINGLE."
+  (org-timegrid-org--history-replacement
+   timestamp
+   (org-timegrid-event-start event) (org-timegrid-event-end event)
+   (org-timegrid-event-all-day event) single))
+
 (defun org-timegrid-org--write-history-range
     (event timestamp start end all-day scope deleting)
   "Rewrite TIMESTAMP for EVENT; return its new (MARKER . KIND).
 START, END, ALL-DAY, SCOPE and DELETING describe the edit.  The caller owns
 buffer selection, validation and the atomic change group."
-  (let* ((metadata (org-timegrid-event-metadata event))
-         (source (org-timegrid-event-source event))
+  (let* ((source (org-timegrid-event-source event))
          (old-start (org-timegrid-event-start event))
          (base (if (org-timegrid-event-all-day event)
                    (org-timegrid-org--timestamp-all-day-minutes timestamp nil)
                  (org-timegrid-org--timestamp-minutes timestamp nil)))
          (replace (or (memq scope '(direct all)) (= base old-start)))
-         (offset (if (eq scope 'all) (- base old-start) 0))
-         (value (plist-get metadata :repeater-value))
-         (resume (and value (org-timegrid-org--next-repetition
-                             old-start value (plist-get metadata :repeater-unit))))
-         (until (plist-get metadata :history-until)))
-    ;; One-off edits resume only before the next existing break.
-    (when (and (eq scope 'this) resume (or (null until) (< resume until)))
+         (offset (if (eq scope 'all) (- base old-start) 0)))
+    (when-let* (((eq scope 'this))
+                (resume (org-timegrid-org--next-occurrence event)))
       (goto-char (org-element-property :end timestamp))
-      (insert "\n" (org-timegrid-org--history-replacement
-                     timestamp resume
-                     (+ resume (- (org-timegrid-event-end event) old-start))
-                     (org-timegrid-event-all-day event))))
+      (insert "\n" (org-timegrid-org--history-occurrence resume timestamp)))
     (if replace
         (let ((region (if deleting
                           (org-timegrid-org--timestamp-region
@@ -1440,19 +1483,23 @@ BOUNDS, when non-nil, supplies resolved (START . END) absolute minutes."
     (_ (error "Unsupported Org repeater unit: %S" unit))))
 
 (defun org-timegrid-org--expand-event (event query-start query-end)
-  "Expand EVENT occurrences intersecting QUERY-START through QUERY-END."
+  "Expand EVENT occurrences intersecting QUERY-START through QUERY-END.
+With nil QUERY-END, return only the first occurrence starting at or after
+QUERY-START.  Both queries respect the event's history cutoff."
   (let* ((metadata (org-timegrid-event-metadata event))
          (value (plist-get metadata :repeater-value))
          (unit (plist-get metadata :repeater-unit))
          (base-start (org-timegrid-event-start event))
          (duration (- (org-timegrid-event-end event) base-start))
-         (until (plist-get metadata :history-until)))
-    (when until (setq query-end (min query-end until)))
+         (earliest (if query-end (1+ (- query-start duration)) query-start))
+         (until (plist-get metadata :history-until))
+         (limit (if (and query-end until) (min query-end until)
+                  (or query-end until))))
     (cond
-     ((plist-get metadata :cancelled) nil)
+     ((or (plist-get metadata :cancelled) (and limit (>= earliest limit))) nil)
      ((not (and (integerp value) (> value 0) unit))
-      (and (< base-start query-end)
-           (> (+ base-start duration) query-start)
+      (and (>= base-start earliest)
+           (or (null limit) (< base-start limit))
            (list event)))
      (t
       (let* ((step (pcase unit
@@ -1462,14 +1509,14 @@ BOUNDS, when non-nil, supplies resolved (START . END) absolute minutes."
              (occurrence-start
               (if step
                   (+ base-start
-                     (* step (max 0 (1+ (floor (- query-start base-start duration)
-                                               step)))))
+                     (* step (max 0 (ceiling (- earliest base-start) step))))
                 base-start))
              (iterations 0)
              occurrences)
-        (while (and (< occurrence-start query-end)
+        (while (and (or (null limit) (< occurrence-start limit))
+                    (or query-end (null occurrences))
                     (< iterations 100000))
-          (when (> (+ occurrence-start duration) query-start)
+          (when (>= occurrence-start earliest)
             (let ((occurrence (copy-org-timegrid-event event)))
               (setf (org-timegrid-event-id occurrence)
                     (list (org-timegrid-event-id event)
@@ -1492,6 +1539,10 @@ BOUNDS, when non-nil, supplies resolved (START . END) absolute minutes."
         (when (= iterations 100000)
           (error "Org repeater expansion exceeded safety limit"))
         (nreverse occurrences))))))
+
+(defun org-timegrid-org--next-occurrence (event)
+  "Return the next occurrence after EVENT, within its history cutoff."
+  (car (org-timegrid-org--expand-event event (1+ (org-timegrid-event-start event)) nil)))
 
 (defun org-timegrid-org--mark-latest-done (events todo)
   "Mark the latest of EVENTS as done when heading keyword TODO is done.
@@ -1606,6 +1657,36 @@ INDEX distinguishes multiple results on the same date."
        (message "Skipping diary entry in %s: %s" file (error-message-string err))
        nil))))
 
+(defun org-timegrid-org--headline-schedule (file headline history)
+  "Return HEADLINE's planned events in FILE, annotating HISTORY when enabled."
+  (let (events)
+    (cl-flet
+        ((add (timestamp kind)
+           (let* ((type (org-element-property :type timestamp))
+                  (cancelled
+                   (and history (eq kind 'timestamp)
+                        (memq type '(inactive inactive-range))
+                        (save-excursion
+                          (goto-char (org-element-property :begin timestamp))
+                          (looking-back "CANCELLED: [ \t]*" (line-beginning-position))))))
+             (when (or cancelled
+                       (and (memq type '(active active-range))
+                            (funcall org-timegrid-org-filter-function headline timestamp)))
+               (let ((event (org-timegrid-org--event
+                             file headline timestamp kind
+                             (not (org-element-property :hour-start timestamp)))))
+                 (when cancelled
+                   (setf (plist-get (org-timegrid-event-metadata event) :cancelled) t))
+                 (push event events))))))
+      (add (org-element-property :scheduled headline) 'scheduled)
+      (add (org-element-property :deadline headline) 'deadline)
+      (org-element-map (org-timegrid-org--headline-content headline) 'timestamp
+        (lambda (timestamp)
+          (add timestamp 'timestamp)
+          nil)
+        nil nil 'planning))
+    (if history (org-timegrid-org--history-events events) events)))
+
 (defun org-timegrid-org--buffer-events (&optional file query-start query-end)
   "Extract calendar events from the current Org buffer.
 FILE defaults to the variable `buffer-file-name'.  Optional QUERY-START and
@@ -1622,65 +1703,29 @@ Other planned timestamps remain unbounded so repeaters can expand later."
          (tree (org-element-parse-buffer))
          ;; Share Agenda's memoization within this query, never stale global values.
          (org--diary-sexp-entry-cache (make-hash-table :test #'equal))
-         events seen)
+         events)
     (org-element-map tree 'headline
       (lambda (headline)
         (let ((history (save-excursion
                          (goto-char (org-element-property :begin headline))
                          (org-timegrid-org--repeater-history-p)))
-              headline-events)
-          (dolist (planning `((scheduled . ,(org-element-property
-                                             :scheduled headline))
-                              (deadline . ,(org-element-property
-                                            :deadline headline))))
-            (let ((timestamp (cdr planning)))
-              (when (and
-                     (or (org-timegrid-org--timestamp-timed-p timestamp)
-                         (org-timegrid-org--timestamp-all-day-p timestamp))
-                     (funcall org-timegrid-org-filter-function
-                              headline timestamp))
-                (push (org-element-property :begin timestamp) seen)
-                (push (org-timegrid-org--event
-                       file headline timestamp (car planning)
-                       (org-timegrid-org--timestamp-all-day-p timestamp))
-                      headline-events))))
-          (let ((content (org-timegrid-org--headline-content headline)))
-            (when org-timegrid-org-show-clocks
-              (org-element-map content 'clock
-                (lambda (clock)
-                  (when-let* ((event (org-timegrid-org--clock-event
-                                     file headline clock query-start query-end)))
-                    (push event events)))))
-            (org-element-map content '(timestamp diary-sexp)
-              (lambda (timestamp)
-                (when (or (eq (org-element-type timestamp) 'diary-sexp)
-                          (eq (org-element-property :type timestamp) 'diary))
-                  (setq events (nconc (org-timegrid-org--diary-events
-                                      file headline timestamp query-start query-end)
-                                     events)))
-                (let ((cancelled
-                       (and history
-                            (memq (org-element-property :type timestamp)
-                                  '(inactive inactive-range))
-                            (save-excursion
-                              (goto-char (org-element-property :begin timestamp))
-                              (looking-back "CANCELLED: [ \t]*" (line-beginning-position))))))
-                  (when (or cancelled
-                            (and (or (org-timegrid-org--timestamp-timed-p timestamp)
-                                     (org-timegrid-org--timestamp-all-day-p timestamp))
-                                 (funcall org-timegrid-org-filter-function headline timestamp)
-                                 (not (memq (org-element-property :begin timestamp) seen))))
-                    (let ((event (org-timegrid-org--event
-                                  file headline timestamp 'timestamp
-                                  (not (org-element-property :hour-start timestamp)))))
-                      (when cancelled
-                        (setf (org-timegrid-event-metadata event)
-                              (plist-put (org-timegrid-event-metadata event) :cancelled t)))
-                      (push event headline-events)))))))
-          (when history (org-timegrid-org--history-events headline-events))
+              (content (org-timegrid-org--headline-content headline)))
+          (when org-timegrid-org-show-clocks
+            (org-element-map content 'clock
+              (lambda (clock)
+                (when-let* ((event (org-timegrid-org--clock-event
+                                   file headline clock query-start query-end)))
+                  (push event events)))))
+          (org-element-map content '(timestamp diary-sexp)
+            (lambda (timestamp)
+              (when (or (eq (org-element-type timestamp) 'diary-sexp)
+                        (eq (org-element-property :type timestamp) 'diary))
+                (setq events (nconc (org-timegrid-org--diary-events
+                                    file headline timestamp query-start query-end)
+                                   events)))))
           (setq events
                 (nconc (org-timegrid-org--mark-latest-done
-                        headline-events
+                        (org-timegrid-org--headline-schedule file headline history)
                         (org-element-property :todo-keyword headline))
                        events)))))
     (nreverse events)))
@@ -1864,9 +1909,8 @@ the additions form one undo step."
                 (duration
                  (or (and marker
                           (org-with-point-at marker
-                            (org-narrow-to-subtree)
                             (org-timegrid-org--heading-last-duration
-                             (car (org-element-contents (org-element-parse-buffer))))))
+                             (org-timegrid-org--parse-heading-at-point))))
                      org-timegrid-default-duration-minutes))
                 (slot (org-timegrid-next-free-slot
                        events search-start day-end duration)))

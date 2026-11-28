@@ -131,8 +131,12 @@ When you move, resize, or delete a repeating block, choose:
 - **this and future**: change this occurrence and the ones that follow it.
 - **all**: change every occurrence in the selected series, including earlier ones.
 
-Under a heading with repeaters, each new timestamp starts a new schedule
-from its date. The previous schedule stops the day before:
+Adding a block to a repeating task keeps its schedule. If the task already
+repeats that day, both the original occurrence and the new block appear.
+
+Under a heading with repeaters, a later timestamp ends the previous
+repeater. For daily or longer repeaters, the previous schedule stops
+the day before:
 
 ```org
 * Daily walk
