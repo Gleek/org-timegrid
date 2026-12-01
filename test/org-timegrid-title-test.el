@@ -143,6 +143,20 @@
       (should (equal (plist-get (org-timegrid-event-metadata event) :display-title)
                      "https://example.com *bold* \\alpha")))))
 
+(ert-deftest org-timegrid-title-automatic-composition ()
+  ;; Automatic compositions are only found in a displayed buffer.
+  (let ((title "Meeting \N{U+1F469}\N{U+200D}\N{U+1F393}"))
+    (with-temp-buffer
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (org-mode)
+        (insert "* " title "\n<2026-11-10 Tue 10:00>\n")
+        (skip-unless (find-composition 11 nil nil t))
+        (let ((event (car (org-timegrid-org--buffer-events "test.org"))))
+          (should (equal (plist-get (org-timegrid-event-metadata event)
+                                    :display-title)
+                         title)))))))
+
 (ert-deftest org-timegrid-title-open-link-through-org ()
   (with-temp-buffer
     (org-mode)

@@ -9,6 +9,7 @@
 
 ### Bugfixes
 
+- Open the calendar when titles contain emoji sequences or combining marks.
 - Preserve repeaters and same-day occurrences when adding blocks.
 - Move the cursor highlight with the calendar when scrolling dates.
 - Preserve calendar scroll when opening an Org entry and returning.
