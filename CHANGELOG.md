@@ -9,6 +9,7 @@
 
 ### Bugfixes
 
+- Fix crashes when event titles contain emoji or other composed text.
 - Preserve repeaters and same-day occurrences when adding blocks.
 - Move the cursor highlight with the calendar when scrolling dates.
 - Preserve calendar scroll when opening an Org entry and returning.
