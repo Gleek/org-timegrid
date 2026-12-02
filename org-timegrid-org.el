@@ -1410,9 +1410,7 @@ Keep the original markup in the event title for editing and copying."
       (goto-char (or (match-beginning 4) end))
       (while (< (point) end)
         (let* ((display (get-text-property (point) 'display))
-               ;; Only static compositions (pretty entities, prettify-symbols);
-               ;; automatic ones depend on display and are plain text anyway.
-               (composition (let ((auto-composition-mode nil))
+               (composition (when (get-text-property (point) 'composition)
                               (find-composition (point) nil nil t))))
           (cond
            ((and (get-text-property (point) 'invisible) (invisible-p (point)))
