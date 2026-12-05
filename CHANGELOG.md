@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-- [NEW] Show view only diary expressions on matching dates.
+- Show diary expressions on matching dates, including those in Org properties.
+- Set and edit recurrence with `r`. Complex patterns use managed diary rules
+  on Emacs 31, and Custom requires Transient.
+- Change a diary repeat from the selected occurrence onward or for the whole
+  series after choosing the new repeat settings.
+- Move, resize, retime, or delete just one managed diary occurrence, this and
+  future occurrences, or the whole series.
 - Follow Emacs scrolling settings during keyboard navigation
 - Quick-add multiple tasks with comma-separated completion (`crm-separator`).
 - Snap timed block edges to calendar slots when resizing with the keyboard.

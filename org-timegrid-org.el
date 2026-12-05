@@ -41,6 +41,13 @@
 (require 'org-clock)
 (require 'org-datetree)
 (require 'org-timegrid-model)
+
+(autoload 'org-timegrid-diary--managed-p "org-timegrid-diary")
+(autoload 'org-timegrid-diary--edit "org-timegrid-diary")
+(autoload 'org-timegrid-diary--delete "org-timegrid-diary")
+(autoload 'org-timegrid-diary--previous-deletion "org-timegrid-diary")
+(when (and (not (fboundp 'diary-rrule)) (locate-library "diary-icalendar"))
+  (autoload 'diary-rrule "diary-icalendar"))
 ;; The backend value names renderer functions, so the renderer has to be
 ;; loaded, not autoloaded.  There is no cycle: `org-timegrid.el' never
 ;; requires Org.
@@ -91,7 +98,7 @@ When nil, omit both the anchor and generated occurrences of timestamps
 with an Org repeater.")
 
 (defvar org-timegrid-org-show-diary t
-  "Whether diary expressions appear as view-only calendar entries.")
+  "Whether diary expressions appear on the calendar.")
 
 (defcustom org-timegrid-org-show-clocks t
   "Whether Org CLOCK records appear as calendar blocks."
@@ -574,7 +581,8 @@ Return markers for its beginning and the position selected by `%?'."
 (defun org-timegrid-org--add-range (record start end &optional all-day clock)
   "Add START through END to the heading identified by RECORD.
 RECORD is a heading marker or an event source retained while cutting.
-CLOCK inserts a finished clock using Org's drawer settings."
+CLOCK inserts a finished clock using Org's drawer settings.
+Return the source position for a non-clock timestamp."
   (org-timegrid-org--with-edit (if (markerp record) record
                                  (plist-get record :marker))
     (org-back-to-heading t)
@@ -584,12 +592,13 @@ CLOCK inserts a finished clock using Org's drawer settings."
                          (org-timegrid-org--preserve-repeat-after-add start))))
         (org-end-of-meta-data t)
         (unless (bolp) (insert "\n"))
-        (insert (if all-day
-                    (org-timegrid-org--format-all-day-range start end)
-                  (org-timegrid-org--format-range start end))
-                "\n")
-        (dolist (timestamp preserved)
-          (insert timestamp "\n"))))))
+        (prog1 (point)
+          (insert (if all-day
+                      (org-timegrid-org--format-all-day-range start end)
+                    (org-timegrid-org--format-range start end))
+                  "\n")
+          (dolist (timestamp preserved)
+            (insert timestamp "\n")))))))
 
 (defun org-timegrid-org--create-event
     (title start end &optional source target time-kind)
@@ -910,7 +919,9 @@ undoing the previous undo.  Each calendar edit is bracketed by
 
 (defun org-timegrid-org--remove-entry (event)
   "Delete the whole Org heading that owned EVENT."
-  (org-timegrid-org--check-edit event)
+  (unless (and (plist-get (org-timegrid-event-metadata event) :diary)
+               (eq (car (org-timegrid-diary--previous-deletion event)) 'all))
+    (org-timegrid-org--check-edit event))
   (org-timegrid-org--with-edit (plist-get (org-timegrid-event-source event) :marker)
     (org-back-to-heading t)
     (delete-region (point)
@@ -1019,11 +1030,13 @@ END is exclusive internally; Org's written date-range endpoint is inclusive."
 (defun org-timegrid-org--update-event-range
     (event start end &optional title time-kind)
   "Update EVENT to START through END, optional TITLE, and TIME-KIND."
-  (org-timegrid-org--check-edit event)
-  (if (and (plist-get (org-timegrid-event-metadata event) :history)
-           (not title))
-      (org-timegrid-org--update-history-range event start end time-kind)
-    (org-timegrid-org--update-anchor-range event start end title time-kind)))
+  (if (and (not title) (org-timegrid-org--managed-diary-p event))
+      (org-timegrid-diary--edit event start end time-kind)
+    (org-timegrid-org--check-edit event)
+    (if (and (plist-get (org-timegrid-event-metadata event) :history)
+             (not title))
+        (org-timegrid-org--update-history-range event start end time-kind)
+      (org-timegrid-org--update-anchor-range event start end title time-kind))))
 
 (defun org-timegrid-org--update-anchor-range
     (event start end &optional title time-kind)
@@ -1241,6 +1254,14 @@ SCHEDULED and DEADLINE values take their planning keyword with them."
 
 (defun org-timegrid-org--remove-event (event)
   "Remove EVENT's time, reusing a series' deletion scope during bulk edits."
+  (if (and (plist-get (org-timegrid-event-metadata event) :diary)
+           (or (org-timegrid-diary--previous-deletion event)
+               (org-timegrid-diary--managed-p event)))
+      (org-timegrid-diary--delete event)
+    (org-timegrid-org--remove-ordinary-event event)))
+
+(defun org-timegrid-org--remove-ordinary-event (event)
+  "Remove an ordinary Org EVENT."
   (org-timegrid-org--check-edit event)
   (let* ((marker (plist-get (org-timegrid-event-source event) :marker))
          (start (org-timegrid-event-start event))
@@ -1294,20 +1315,17 @@ SCHEDULED and DEADLINE values take their planning keyword with them."
     (message "Untimed %s" (org-timegrid-event-title event))))
 
 (defun org-timegrid-org--entry-empty-p (event)
-  "Return non-nil when EVENT's heading has no remaining timestamps or clocks."
+  "Return non-nil when EVENT's heading has no timestamps, diary entries or clocks."
   (let ((marker (plist-get (org-timegrid-event-source event) :marker)))
     (and (markerp marker) (marker-buffer marker)
-         (with-current-buffer (marker-buffer marker)
-           (org-with-wide-buffer
-            (org-element-cache-reset)
-            (goto-char marker)
-            (org-back-to-heading t)
-            (let ((start (point))
-                  (end (save-excursion (org-end-of-subtree t t) (point))))
-              (not (save-restriction
-                     (narrow-to-region start end)
-                     (org-element-map (org-element-parse-buffer)
-                         '(timestamp clock) #'identity nil t)))))))))
+         (org-with-point-at marker
+           (org-element-cache-reset)
+           (org-back-to-heading t)
+           (narrow-to-region (point) (save-excursion (org-end-of-subtree t t) (point)))
+           (let ((tree (org-element-parse-buffer)))
+             (not (or (org-element-map tree '(timestamp diary-sexp clock) #'identity nil t)
+                      (org-element-map tree 'headline
+                        #'org-timegrid-org--diary-timestamps nil t))))))))
 
 (defun org-timegrid-org--entry-key (event)
   "Return a stable identity for EVENT's owning heading."
@@ -1566,6 +1584,16 @@ reflects the current state; the rest keep their plain TODO keyword."
   (when (plist-get (org-timegrid-event-metadata event) :running)
     (user-error "Stop the running clock before editing it")))
 
+(defun org-timegrid-org--managed-diary-p (event)
+  "Return non-nil when EVENT is a diary rule Timegrid manages."
+  (and (plist-get (org-timegrid-event-metadata event) :diary)
+       (org-timegrid-diary--managed-p event)))
+
+(defun org-timegrid-org--prepare-diary-edit (event)
+  "Allow range editing of managed diary EVENTs."
+  (unless (org-timegrid-org--managed-diary-p event)
+    (org-timegrid-org--check-edit event)))
+
 (defun org-timegrid-org--clock-event (file headline clock &optional query-start query-end)
   "Return HEADLINE's CLOCK in FILE when it passes the calendar filter.
 Optional QUERY-START and QUERY-END limit clocks to intersecting minutes."
@@ -1623,7 +1651,7 @@ INDEX distinguishes multiple results on the same date."
     (setf (org-timegrid-event-id event) (list (org-timegrid-event-id event) day index)
           (org-timegrid-event-metadata event)
           (append (org-timegrid-event-metadata event)
-                  (list :diary t :prepare-edit #'org-timegrid-org--check-edit)))
+                  (list :diary t :prepare-edit #'org-timegrid-org--prepare-diary-edit)))
     (when (and (eq (org-element-type element) 'diary-sexp)
                (not (string-empty-p text)))
       (setf (org-timegrid-event-title event) text
@@ -1632,8 +1660,7 @@ INDEX distinguishes multiple results on the same date."
 
 (defun org-timegrid-org--diary-events (file headline element start end)
   "Resolve HEADLINE's diary ELEMENT in FILE for the bounded START/END query."
-  (when (and org-timegrid-org-show-diary start end
-             (funcall org-timegrid-org-filter-function headline element))
+  (when (funcall org-timegrid-org-filter-function headline element)
     (condition-case err
         (pcase-let ((`(,expression . ,entry) (org-timegrid-org--diary-parts element))
                     (literal (eq (org-element-type element) 'timestamp))
@@ -1646,9 +1673,7 @@ INDEX distinguishes multiple results on the same date."
                      for date = (calendar-gregorian-from-absolute day)
                      for result = (org-diary-sexp-entry expression entry date)
                      when result append
-                     (cl-loop for text in (cond (literal (list entry))
-                                               ((stringp result) (list result))
-                                               (t result))
+                     (cl-loop for text in (if literal (list entry) (ensure-list result))
                               for index from 0 append
                               (org-timegrid-org--expand-event
                                (org-timegrid-org--diary-event
@@ -1657,6 +1682,31 @@ INDEX distinguishes multiple results on the same date."
       (error
        (message "Skipping diary entry in %s: %s" file (error-message-string err))
        nil))))
+
+(defun org-timegrid-org--diary-timestamps (headline)
+  "Find diary timestamps accepted by Agenda in HEADLINE's own text."
+  (save-excursion
+    (goto-char (org-element-property :begin headline))
+    (let* ((section (car (org-element-contents headline)))
+           (end (if (eq (org-element-type section) 'section)
+                    (org-element-property :end section)
+                  (line-end-position))))
+      (when (search-forward "<%%(" end t)
+        (let ((org-element--timestamp-regexp
+               ;; Org <9.7 omits times after diary expressions.
+               (if (version< (org-version) "9.7")
+                   (concat org-element--timestamp-regexp
+                           "\\|<%%([^>\n]+)[ \t]+[012]?[0-9]:[0-5][0-9]"
+                           "\\(?:-[012]?[0-9]:[0-5][0-9]\\)?>")
+                 org-element--timestamp-regexp)))
+          (cl-loop
+           for timestamp = (save-excursion
+                             (goto-char (match-beginning 0))
+                             (when (and (org-at-timestamp-p 'agenda)
+                                        (not (org-at-planning-p)))
+                               (org-element-timestamp-parser)))
+           when (eq (org-element-property :type timestamp) 'diary) collect timestamp
+           while (search-forward "<%%(" end t)))))))
 
 (defun org-timegrid-org--headline-schedule (file headline history)
   "Return HEADLINE's planned events in FILE, annotating HISTORY when enabled."
@@ -1694,13 +1744,7 @@ FILE defaults to the variable `buffer-file-name'.  Optional QUERY-START and
 QUERY-END bound diary evaluation and exclude clocks outside the range.
 Other planned timestamps remain unbounded so repeaters can expand later."
   (let* ((file (or file buffer-file-name (buffer-name)))
-         ;; Org <9.7 does not recognize the optional time after a diary sexp.
-         (org-element--timestamp-regexp
-          (if (version< (org-version) "9.7")
-              (concat org-element--timestamp-regexp
-                      "\\|<%%([^>\n]+)[ \t]+[012]?[0-9]:[0-5][0-9]"
-                      "\\(?:-[012]?[0-9]:[0-5][0-9]\\)?>")
-            org-element--timestamp-regexp))
+         (show-diary (and org-timegrid-org-show-diary query-start query-end))
          (tree (org-element-parse-buffer))
          ;; Share Agenda's memoization within this query, never stale global values.
          (org--diary-sexp-entry-cache (make-hash-table :test #'equal))
@@ -1711,18 +1755,22 @@ Other planned timestamps remain unbounded so repeaters can expand later."
                          (goto-char (org-element-property :begin headline))
                          (org-timegrid-org--repeater-history-p)))
               (content (org-timegrid-org--headline-content headline)))
+          (when show-diary
+            (dolist (timestamp (org-timegrid-org--diary-timestamps headline))
+              (setq events (nconc (org-timegrid-org--diary-events
+                                  file headline timestamp query-start query-end)
+                                 events))))
           (when org-timegrid-org-show-clocks
             (org-element-map content 'clock
               (lambda (clock)
                 (when-let* ((event (org-timegrid-org--clock-event
                                    file headline clock query-start query-end)))
                   (push event events)))))
-          (org-element-map content '(timestamp diary-sexp)
-            (lambda (timestamp)
-              (when (or (eq (org-element-type timestamp) 'diary-sexp)
-                        (eq (org-element-property :type timestamp) 'diary))
+          (when show-diary
+            (org-element-map content 'diary-sexp
+              (lambda (element)
                 (setq events (nconc (org-timegrid-org--diary-events
-                                    file headline timestamp query-start query-end)
+                                    file headline element query-start query-end)
                                    events)))))
           (setq events
                 (nconc (org-timegrid-org--mark-latest-done

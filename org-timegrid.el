@@ -2487,6 +2487,7 @@ not hold for a buffer made of tall image glyphs."
 (autoload 'org-timegrid-org-add-note "org-timegrid-org" nil t)
 (autoload 'org-timegrid-org-set-effort "org-timegrid-org" nil t)
 (autoload 'org-timegrid-org-refile "org-timegrid-org" nil t)
+(autoload 'org-timegrid-diary-repeat "org-timegrid-diary" nil t)
 (autoload 'org-timegrid-org-archive "org-timegrid-org" nil t)
 
 (defvar org-timegrid-mode-map
@@ -2620,6 +2621,7 @@ not hold for a buffer made of tall image glyphs."
     (keymap-set map "C-S-<left>" #'org-timegrid-grow-all-day-start)
     (keymap-set map "C-S-<right>" #'org-timegrid-shrink-all-day-start)
     (keymap-set map "t" #'org-timegrid-retime-selected)
+    (keymap-set map "r" #'org-timegrid-diary-repeat)
     (keymap-set map "M-w" #'org-timegrid-copy-selected)
     (keymap-set map "C-w" #'org-timegrid-cut-selected)
     (keymap-set map "C-y" #'org-timegrid-yank)

@@ -118,7 +118,21 @@ Org clocks appear along the day's right boundary. Finished clocks can be
 edited; stop running clocks first. Other inactive timestamps are hidden.
 
 
-### Repeaters
+### Set a repeat
+
+Select an Org block and press `r` to set or change how it repeats. The
+basic presets are daily, weekly, monthly, and yearly.
+
+With `diary-rrule` (included in Emacs 31), you can also choose every
+weekday or an ordinal monthly repeat, such as the fourth Wednesday.
+Choose **Custom…** to set the interval, repeat days, end date or
+occurrence count, and dates to skip. The Custom menu requires Transient.
+
+When you edit a later occurrence of a diary repeat, choose the repeat
+settings first. Then choose **This and future** (the default) to keep
+earlier occurrences, or **All** to update the whole series.
+
+### Org repeaters
 
 Repeating events appear by default. `org-timegrid` handles them a little
 differently from Org, so you can change a recurring schedule as you would
@@ -170,20 +184,32 @@ inactive `CANCELLED:` timestamps in the Org file to record where the schedule
 stops or skips a date. As with other calendar edits, changes remain unsaved
 by default.
 
-### Diary expressions
+### Diary repeats
 
-Diary expressions appear on matching dates, with a diary icon:
+Timegrid uses diary rules for repeats that need features such as multiple
+weekdays or an end date. These repeats also appear in Org Agenda.
+
+When you move, resize, retime, or delete a diary repeat created in Timegrid,
+choose how much of the series to change.
+
+| Scope | What changes |
+| --- | --- |
+| **Just this** | Change the selected occurrence. A moved or resized occurrence becomes a one-off block. |
+| **This and future** | Apply the change from this occurrence onward and keep earlier occurrences intact. |
+| **All** | Apply the change to the whole selected series, including earlier occurrences. |
+
+Diary expressions written in Org also appear on matching dates. For example,
+this meeting repeats on the third Monday of each month.
 
 ```org
 * Monthly touchbase
 <%%(diary-float t 1 3) 14:00-15:00>
 ```
 
-This meets on the third Monday of each month. Diary entries are view only:
-press `RET` on a block to edit its expression directly in the Org source.
-
-Standalone `%%(...)` entries under headings can generate titles and times.
-Untimed entries appear in the all-day rail.
+These diary expressions are view-only in Timegrid. Press `RET` to
+open the Org source and edit them there. Standalone `%%(...)` expressions
+under headings can supply their own titles and times. Untimed diary entries
+appear in the all-day rail.
 
 
 ## Week view
@@ -235,6 +261,7 @@ the selected block. Copies use the Emacs kill ring.
 | `C-S-up` / `C-S-down` | Move the start time |
 | `M-S-down` / `M-S-up` | Move the block by one slot, pushing tasks it reaches to make space |
 | `t` | Enter a new time or range |
+| `r` | Set or change how a block repeats |
 | `e` | Rename the heading |
 | `d`, backspace | Remove selected blocks |
 | `M-w`, then `C-y` | Copy and paste as new entries |
