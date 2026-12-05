@@ -36,6 +36,21 @@
 
 (declare-function org-timegrid-diary-custom "org-timegrid-diary-menu" (old start apply-rule))
 
+(defcustom org-timegrid-diary-extra-presets nil
+  "Additional choices offered by `org-timegrid-diary-repeat'.
+Each entry is (LABEL :every (INTERVAL UNIT) ...), with a unique string
+label, a positive integer interval, and a unit of `day', `week', `month'
+or `year'.  Weekly :weekdays lists day numbers and :week-start takes one.
+Day numbers run from 0 (Sunday) through 6 (Saturday).
+:weekdays moves the start to the first matching day on or after the anchor.
+Monthly :ordinal must match the anchor (1 through 5, or -1 for last).
+Use :count or an inclusive :until to end a repeat.  :skip lists excluded
+dates.  Use YYYY-MM-DD strings for dates.
+Choices that require diary rules are shown when `diary-rrule' is available."
+  :group 'org-timegrid-org
+  :type '(alist :key-type string
+                :value-type (plist :key-type symbol :value-type sexp)))
+
 (defconst org-timegrid-diary--frequencies
   '((day . DAILY) (week . WEEKLY) (month . MONTHLY) (year . YEARLY)))
 
@@ -134,7 +149,10 @@
                  '(:every (1 year))))
      (when native
        '(("Every weekday (Monday to Friday)" :every (1 week) :weekdays (1 2 3 4 5))
-         ("Custom…"))))))
+         ("Custom…")))
+     (if native org-timegrid-diary-extra-presets
+       (seq-filter (lambda (preset) (org-timegrid-diary--org-repeater (cdr preset)))
+                   org-timegrid-diary-extra-presets)))))
 
 (defun org-timegrid-diary--read-rule (old start apply-rule)
   "Choose settings for START and pass them to APPLY-RULE.
@@ -158,16 +176,17 @@ OLD supplies defaults when editing a recurrence."
             (user-error "Custom recurrence requires the optional Transient package"))
           (require 'org-timegrid-diary-menu)
           (org-timegrid-diary-custom old start apply-rule))
-      ;; A weekday preset selected from a weekend starts the following Monday.
-      (when-let* (((plist-get preset :weekdays))
-                  (weekday (calendar-day-of-week date))
-                  ((memq weekday '(0 6))))
+      (when-let* ((weekdays (plist-get preset :weekdays))
+                  (offset (cl-loop with weekday = (calendar-day-of-week date)
+                                   for days below 7
+                                   when (memq (mod (+ weekday days) 7) weekdays)
+                                   return days)))
         (setq start (org-timegrid-diary--day-string
-                     (+ (calendar-absolute-from-gregorian date)
-                        (if (zerop weekday) 1 2)))))
+                     (+ (calendar-absolute-from-gregorian date) offset))))
       (funcall apply-rule
                (append (list :start start) preset
-                       (when-let* ((skip (plist-get old :skip))) (list :skip skip)))))))
+                       (unless (plist-member preset :skip)
+                         (when-let* ((skip (plist-get old :skip))) (list :skip skip))))))))
 
 (defun org-timegrid-diary--managed-rule (element)
   "Read the literal managed rule from ELEMENT without evaluating it."
@@ -218,17 +237,17 @@ ALL-DAY omits the clock range."
             (format " %s-%s" (org-timegrid-org--format-clock (% start 1440))
                     (org-timegrid-org--format-clock (% end 1440))))))
 
-(defun org-timegrid-diary--org-repeater (spec date)
-  "Return an Org repeater cookie for SPEC starting on Gregorian DATE."
+(defun org-timegrid-diary--org-repeater (spec)
+  "Return an Org repeater cookie when SPEC fits Org repeater syntax."
   (pcase-let* ((`(,interval ,unit) (plist-get spec :every))
                (weekdays (plist-get spec :weekdays))
                (suffix (alist-get unit '((day . "d") (week . "w")
                                         (month . "m") (year . "y")))))
-    (when (and suffix
+    (when (and suffix (integerp interval) (> interval 0)
                (not (or (plist-get spec :until) (plist-get spec :count)
-                        (plist-get spec :skip) (plist-get spec :ordinal)))
-               (or (null weekdays)
-                   (equal weekdays (list (calendar-day-of-week date)))))
+                        (plist-get spec :skip) (plist-get spec :ordinal)
+                        (plist-get spec :week-start)))
+               (null (cdr weekdays)))
       (format "+%d%s" interval suffix))))
 
 (defun org-timegrid-diary--replacement (spec start end all-day)
@@ -236,7 +255,7 @@ ALL-DAY omits the clock range."
   (let* ((args (org-timegrid-diary--rrule spec))
          (date (plist-get args :start))
          (duration (- end start)))
-    (if-let* ((cookie (org-timegrid-diary--org-repeater spec date)))
+    (if-let* ((cookie (org-timegrid-diary--org-repeater spec)))
         (let* ((start (+ (* 1440 (calendar-absolute-from-gregorian date)) (% start 1440)))
                (end (+ start duration))
                (range (if all-day (org-timegrid-org--format-all-day-range start end)

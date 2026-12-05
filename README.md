@@ -128,6 +128,15 @@ weekday or an ordinal monthly repeat, such as the fourth Wednesday.
 Choose **Custom…** to set the interval, repeat days, end date or
 occurrence count, and dates to skip. The Custom menu requires Transient.
 
+Add your own choices to `r` with `org-timegrid-diary-extra-presets`.
+This example adds **Weekends**, which starts on the first Saturday or
+Sunday on or after the repeat's start date. It requires `diary-rrule`.
+
+```elisp
+(setq org-timegrid-diary-extra-presets
+      '(("Weekends" :every (1 week) :weekdays (6 0))))
+```
+
 When you edit a later occurrence of a diary repeat, choose the repeat
 settings first. Then choose **This and future** (the default) to keep
 earlier occurrences, or **All** to update the whole series.
