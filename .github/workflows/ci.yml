@@ -52,6 +52,9 @@ jobs:
       - name: Run ERT suite
         run: >-
           emacs -Q --batch -L .
+          -f package-initialize
+          --eval "(unless (package-installed-p 'transient '(0 7 0))
+          (let ((package-install-upgrade-built-in t)) (package-install 'transient t)))"
           -l test/run-tests.el
 
   svg-integration:
@@ -72,4 +75,7 @@ jobs:
       - name: Run ERT suite with real SVG rendering
         run: >-
           emacs -Q --batch -L .
+          -f package-initialize
+          --eval "(unless (package-installed-p 'transient '(0 7 0))
+          (let ((package-install-upgrade-built-in t)) (package-install 'transient t)))"
           -l test/run-tests.el

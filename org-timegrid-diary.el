@@ -170,10 +170,11 @@ OLD supplies defaults when editing a recurrence."
                              presets))))
     (if (null preset)
         (progn
-          (unless (condition-case nil
-                      (require 'transient nil t)
-                    (file-missing nil))
-            (user-error "Custom recurrence requires the optional Transient package"))
+          (unless (and (condition-case nil
+                           (require 'transient nil t)
+                         (file-missing nil))
+                       (fboundp 'transient-scope))
+            (user-error "Custom recurrence requires Transient 0.7.0 or later"))
           (require 'org-timegrid-diary-menu)
           (org-timegrid-diary-custom old start apply-rule))
       (when-let* ((weekdays (plist-get preset :weekdays))
@@ -564,7 +565,7 @@ Return the end position when REPLACEMENT is written in place."
                            (puthash 'diary (make-hash-table :test #'equal)
                                     org-timegrid-org--transaction-deletions))))
             (puthash (car (org-timegrid-event-id event))
-                     (if replacement (list scope replacement day) '(all))
+                     (if replacement (list scope replacement day) (list 'all))
                      table)))))))
 
 ;;;###autoload

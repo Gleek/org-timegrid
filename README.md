@@ -126,7 +126,8 @@ basic presets are daily, weekly, monthly, and yearly.
 With `diary-rrule` (included in Emacs 31), you can also choose every
 weekday or an ordinal monthly repeat, such as the fourth Wednesday.
 Choose **Custom…** to set the interval, repeat days, end date or
-occurrence count, and dates to skip. The Custom menu requires Transient.
+occurrence count, and dates to skip. If you load Timegrid from source,
+install Transient 0.7.0 or later for the Custom menu.
 
 Add your own choices to `r` with `org-timegrid-diary-extra-presets`.
 This example adds **Weekends**, which starts on the first Saturday or
@@ -448,10 +449,10 @@ I use these alongside `org-timegrid`:
 
 ## Development
 
-Run the tests:
+With Transient 0.7.0 or later installed, run the tests:
 
 ```sh
-emacs -Q --batch -L . -l test/run-tests.el
+emacs -Q --batch -L . -f package-initialize -l test/run-tests.el
 ```
 
 ## Credits and status
