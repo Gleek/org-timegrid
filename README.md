@@ -129,14 +129,20 @@ Choose **Custom…** to set the interval, repeat days, end date or
 occurrence count, and dates to skip. If you load Timegrid from source,
 install Transient 0.7.0 or later for the Custom menu.
 
-Add your own choices to `r` with `org-timegrid-diary-extra-presets`.
-This example adds **Weekends**, which starts on the first Saturday or
-Sunday on or after the repeat's start date. It requires `diary-rrule`.
+Set `org-timegrid-diary-presets` to choose which presets appear in `r`.
+This is the built-in list:
 
 ```elisp
-(setq org-timegrid-diary-extra-presets
-      '(("Weekends" :every (1 week) :weekdays (6 0))))
+(setq org-timegrid-diary-presets
+      '(("Daily" :every (1 day))
+        weekly month-day month-weekday last-weekday annual
+        ("Every weekday (Monday to Friday)" :every (1 week) :weekdays (1 2 3 4 5))))
 ```
+
+The symbols use the start date to generate their labels and rules. You
+can also add named rules such as `("Weekends" :every (1 week) :weekdays (6 0))`.
+**Custom…** is available when diary rules are supported. An empty list
+(`nil`) leaves only that action when available.
 
 When you edit a later occurrence of a diary repeat, choose the repeat
 settings first. Then choose **This and future** (the default) to keep

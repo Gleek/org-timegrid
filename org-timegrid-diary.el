@@ -36,20 +36,37 @@
 
 (declare-function org-timegrid-diary-custom "org-timegrid-diary-menu" (old start apply-rule))
 
-(defcustom org-timegrid-diary-extra-presets nil
-  "Additional choices offered by `org-timegrid-diary-repeat'.
-Each entry is (LABEL :every (INTERVAL UNIT) ...), with a unique string
-label, a positive integer interval, and a unit of `day', `week', `month'
-or `year'.  Weekly :weekdays lists day numbers and :week-start takes one.
-Day numbers run from 0 (Sunday) through 6 (Saturday).
+(defcustom org-timegrid-diary-presets
+  '(("Daily" :every (1 day))
+    weekly month-day month-weekday last-weekday annual
+    ("Every weekday (Monday to Friday)" :every (1 week) :weekdays (1 2 3 4 5)))
+  "Presets for `org-timegrid-diary-repeat'.
+The symbols `weekly', `month-day', `month-weekday', `last-weekday' and
+`annual' derive their labels and rules from the start date.
+The `last-weekday' preset appears only when the start is the last
+occurrence of that weekday in its month.
+
+Other entries are (LABEL :every (INTERVAL UNIT) ...).  Use a unique
+string label, a positive integer interval and a unit of `day', `week',
+`month' or `year'.  Weekly :weekdays lists day numbers and :week-start
+takes one.  Day numbers run from 0 (Sunday) through 6 (Saturday).
 :weekdays moves the start to the first matching day on or after the anchor.
 Monthly :ordinal must match the anchor (1 through 5, or -1 for last).
 Use :count or an inclusive :until to end a repeat.  :skip lists excluded
 dates.  Use YYYY-MM-DD strings for dates.
-Choices that require diary rules are shown when `diary-rrule' is available."
+
+Presets that require diary rules are shown when `diary-rrule' is available.
+The label Custom… is reserved for the separate action, which appears
+when diary rules are available, even if the preset list is empty."
   :group 'org-timegrid-org
-  :type '(alist :key-type string
-                :value-type (plist :key-type symbol :value-type sexp)))
+  :type '(repeat
+          (choice (const :tag "Weekly on the start weekday" weekly)
+                  (const :tag "Monthly on the start day" month-day)
+                  (const :tag "Monthly on the start weekday's ordinal" month-weekday)
+                  (const :tag "Monthly on the last weekday" last-weekday)
+                  (const :tag "Annually on the start date" annual)
+                  (cons (string :tag "Label")
+                        (plist :key-type symbol :value-type sexp)))))
 
 (defconst org-timegrid-diary--frequencies
   '((day . DAILY) (week . WEEKLY) (month . MONTHLY) (year . YEARLY)))
@@ -134,41 +151,50 @@ Choices that require diary rules are shown when `diary-rrule' is available."
               (list (cons (format "the last %s" weekday) -1))))))
 
 (defun org-timegrid-diary--presets (date)
-  "Return available recurrence presets for Gregorian DATE."
+  "Return available recurrence choices for Gregorian DATE."
   (let ((native (org-timegrid-diary--native-p)))
     (append
-     (list '("Daily" :every (1 day))
-           (cons (format "Weekly on %s" (calendar-day-name date)) '(:every (1 week)))
-           (cons (format "Monthly on day %d" (cadr date)) '(:every (1 month))))
-     (when native
-       (mapcar (lambda (option)
-                 (list (concat "Monthly on " (car option))
-                       :every '(1 month) :ordinal (cdr option)))
-               (org-timegrid-diary--monthly-options date)))
-     (list (cons (format "Annually on %s %d" (calendar-month-name (car date)) (cadr date))
-                 '(:every (1 year))))
-     (when native
-       '(("Every weekday (Monday to Friday)" :every (1 week) :weekdays (1 2 3 4 5))
-         ("Custom…")))
-     (if native org-timegrid-diary-extra-presets
-       (seq-filter (lambda (preset) (org-timegrid-diary--org-repeater (cdr preset)))
-                   org-timegrid-diary-extra-presets)))))
+     (cl-loop for entry in org-timegrid-diary-presets
+              for preset =
+              (pcase entry
+                ('weekly
+                 (list (format "Weekly on %s" (calendar-day-name date)) :every '(1 week)))
+                ('month-day
+                 (list (format "Monthly on day %d" (cadr date)) :every '(1 month)))
+                ((or 'month-weekday 'last-weekday)
+                 (let* ((options (org-timegrid-diary--monthly-options date))
+                        (option (if (eq entry 'month-weekday) (car options) (rassq -1 options))))
+                   (when option
+                     (list (concat "Monthly on " (car option))
+                           :every '(1 month) :ordinal (cdr option)))))
+                ('annual
+                 (list (format "Annually on %s %d" (calendar-month-name (car date)) (cadr date))
+                       :every '(1 year)))
+                ((pred consp)
+                 (when (equal (car entry) "Custom…")
+                   (user-error "The preset label Custom… is reserved"))
+                 entry)
+                (_ (user-error "Unknown repeat preset: %S" entry)))
+              when (and preset (or native (org-timegrid-diary--org-repeater (cdr preset))))
+              collect preset)
+     (when native '(("Custom…"))))))
 
 (defun org-timegrid-diary--read-rule (old start apply-rule)
   "Choose settings for START and pass them to APPLY-RULE.
 OLD supplies defaults when editing a recurrence."
   (let* ((date (org-timegrid-diary--date start))
-         (presets (org-timegrid-diary--presets date))
+         (presets (or (org-timegrid-diary--presets date)
+                      (user-error "No repeat choices are available")))
          (default (when old
                     (or (assoc "Custom…" presets)
                         (let ((unit (cadr (plist-get old :every))))
                           (seq-find (lambda (option)
                                       (eq unit (cadr (plist-get (cdr option) :every))))
                                     presets)))))
-         (preset (cdr (assoc (completing-read "Repeat: " presets nil t nil nil
-                                              (or (car default) "Daily"))
-                             presets))))
-    (if (null preset)
+         (choice (completing-read "Repeat: " presets nil t nil nil
+                                  (car (or default (car presets)))))
+         (preset (cdr (assoc choice presets))))
+    (if (equal choice "Custom…")
         (progn
           (unless (and (condition-case nil
                            (require 'transient nil t)

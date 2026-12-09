@@ -103,7 +103,7 @@
 
 (ert-deftest org-timegrid-recurrence-r-applies-configured-weekend-preset ()
   (unless (org-timegrid-diary--native-p) (ert-skip "Needs native recurrence"))
-  (let ((org-timegrid-diary-extra-presets
+  (let ((org-timegrid-diary-presets
          '(("Weekends" :every (1 week) :weekdays (6 0)))))
     (dolist (case '(("2026-11-27 Fri" 5 6 12 13 19 20)
                     ("2026-11-29 Sun" 6 12 13 19 20)))
@@ -447,31 +447,33 @@
               ((symbol-function 'completing-read) (lambda (&rest _) choice)))
       (should (equal (org-timegrid-diary--read-rule nil "2026-11-25" #'identity)
                      '(:start "2026-11-25" :every (1 day))))
-      (setq choice "Custom…")
-      (should-error (org-timegrid-diary--read-rule nil "2026-11-25" #'identity)
-                    :type 'user-error))))
+      (let ((org-timegrid-diary-presets nil))
+        (should (equal (org-timegrid-diary--presets '(11 25 2026)) '(("Custom…"))))
+        (setq choice "Custom…")
+        (should-error (org-timegrid-diary--read-rule nil "2026-11-25" #'identity)
+                      :type 'user-error)))))
 
 (ert-deftest org-timegrid-recurrence-hides-presets-that-need-diary-rrule ()
-  (let ((org-timegrid-diary-extra-presets
-         '(("Fortnightly" :every (2 week))
-           ("Fortnightly from Sunday" :every (2 week) :week-start 0)))
-        (date '(11 25 2026))
-        (simple '("Daily" "Weekly on Wednesday" "Monthly on day 25"
-                  "Annually on November 25" "Fortnightly")))
+  (let ((org-timegrid-diary-presets
+         '(("Fortnightly from Sunday" :every (2 week) :week-start 0)
+           weekly
+           ("Fortnightly" :every (2 week))))
+        (date '(11 25 2026)))
     (cl-letf (((symbol-function 'org-timegrid-diary--native-p) #'ignore)
               ((symbol-function 'completing-read)
                (lambda (_ choices _ _ _ _ default)
-                 (should (equal (mapcar #'car choices) simple))
+                 (should (assoc "Fortnightly" choices))
+                 (should-not (assoc "Fortnightly from Sunday" choices))
+                 (should-not (assoc "Custom…" choices))
                  (should (equal default "Weekly on Wednesday"))
                  default)))
-      (should (equal (org-timegrid-diary--read-rule '(:every (1 week)) "2026-11-25" #'identity)
+      (should (equal (org-timegrid-diary--read-rule nil "2026-11-25" #'identity)
                      '(:start "2026-11-25" :every (1 week)))))
     (cl-letf (((symbol-function 'org-timegrid-diary--native-p) #'always))
       (let* ((presets (org-timegrid-diary--presets date))
              (spec (append '(:start "2026-11-25")
                            (cdr (assoc "Fortnightly from Sunday" presets)))))
-        (should (equal (mapcar #'car (last presets 3))
-                       '("Custom…" "Fortnightly" "Fortnightly from Sunday")))
+        (should (assoc "Custom…" presets))
         (should (string-match-p "(WKST 0)"
                                 (org-timegrid-diary--replacement spec 540 600 nil)))))))
 

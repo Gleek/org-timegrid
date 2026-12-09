@@ -5,7 +5,7 @@
 - Show diary expressions on matching dates, including those in Org properties.
 - Set and edit recurrence with `r`. Complex patterns use managed diary rules
   on Emacs 31, and Custom requires Transient.
-- Add your own `r` menu choices with `org-timegrid-diary-extra-presets`.
+- Configure the presets in `r` with `org-timegrid-diary-presets`.
 - Change a diary repeat from the selected occurrence onward or for the whole
   series after choosing the new repeat settings.
 - Move, resize, retime, or delete just one managed diary occurrence, this and
