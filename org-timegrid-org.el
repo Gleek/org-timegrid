@@ -1125,14 +1125,39 @@ ALL-DAY selects date-only output; CANCELLED makes the timestamp inactive."
                                 ?> ?\] (subst-char-in-string ?< ?\[ text)))
         text))))
 
+(defun org-timegrid-org--history-gap-p (event target origin)
+  "Check that moving EVENT from ORIGIN to TARGET preserves earlier history.
+TARGET and ORIGIN are midnight boundaries."
+  (let* ((source (org-timegrid-event-source event))
+         (marker (plist-get source :marker)))
+    (org-with-point-at marker
+      (org-back-to-heading t)
+      (not
+       (seq-some
+        (lambda (anchor)
+          (let ((base (org-timegrid-event-start anchor)))
+            (or
+             ;; Another anchor would cut off the moved series, even if cancelled.
+             (and (<= target base (+ origin 1439))
+                  (not (equal marker (plist-get (org-timegrid-event-source anchor) :marker))))
+             (when-let* (((< base origin))
+                         (occurrence (car (org-timegrid-org--expand-event anchor target nil))))
+               (< (org-timegrid-event-start occurrence) origin)))))
+        (org-timegrid-org--headline-schedule
+         (plist-get source :file) (org-timegrid-org--parse-heading-at-point) t))))))
+
 (defun org-timegrid-org--validate-history-range (event start end all-day scope)
   "Check that EVENT can be edited to START and END with ALL-DAY and SCOPE."
   (when (and (eq (plist-get (org-timegrid-event-metadata event) :repeater-unit) 'hour)
              (not (eq scope 'all)))
     (user-error "Hourly history repeaters currently support only All edits"))
-  (when (and (not (eq scope 'all))
-             (/= (floor start 1440) (floor (org-timegrid-event-start event) 1440)))
-    (user-error "Scoped history edits must stay on the occurrence's date"))
+  (let ((target-day (* 1440 (floor start 1440)))
+        (old-day (* 1440 (floor (org-timegrid-event-start event) 1440))))
+    (when (and (not (eq scope 'all)) (/= target-day old-day))
+      (unless (and (eq scope 'future) (< target-day old-day))
+        (user-error "Scoped history edits must stay on the occurrence's date"))
+      (unless (org-timegrid-org--history-gap-p event target-day old-day)
+        (user-error "Moving this series earlier would change existing history"))))
   (when (and all-day (not (org-timegrid-org--all-day-range-p start end)))
     (user-error "All-day ranges must span whole days")))
 

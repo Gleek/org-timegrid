@@ -188,6 +188,29 @@
                         :type 'user-error)))
       (should (equal before (buffer-string))))))
 
+(ert-deftest org-timegrid-history-move-future-earlier-keeps-prior-occurrences ()
+  (org-timegrid-history-test--with-entry
+    (goto-char (point-min))
+    (search-forward "+1d")
+    (replace-match "+2d")
+    (let ((event (nth 1 (org-timegrid-history-test--events)))
+          (target (org-timegrid-history-test--minute 2 17)))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "this and future")))
+        (org-timegrid-org--update-event-range event target (+ target 30)))
+      (should (equal (mapcar #'org-timegrid-event-start (org-timegrid-history-test--events))
+                     (list (org-timegrid-history-test--minute 1 17)
+                           target (org-timegrid-history-test--minute 4 17)))))))
+
+(ert-deftest org-timegrid-history-move-future-earlier-rejects-prior-occurrence ()
+  (org-timegrid-history-test--with-entry
+    (let ((event (nth 2 (org-timegrid-history-test--events)))
+          (target (org-timegrid-history-test--minute 2 17))
+          (before (buffer-string)))
+      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "this and future")))
+        (should-error (org-timegrid-org--update-event-range event target (+ target 30))
+                      :type 'user-error))
+      (should (equal before (buffer-string))))))
+
 (ert-deftest org-timegrid-history-first-and-before-existing-version ()
   (dolist (day '(1 2))
     (org-timegrid-history-test--with-entry
