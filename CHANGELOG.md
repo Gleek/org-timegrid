@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.2 — 2026-12-11
+
 - Show diary expressions on matching dates, including those in Org properties.
 - Set and edit recurrence with `r`. Complex patterns use managed diary rules
   on Emacs 31, and Custom requires Transient.
