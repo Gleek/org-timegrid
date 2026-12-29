@@ -207,8 +207,9 @@ The default function observes all Org filtering options in this group.")
              (not (member todo org-done-keywords)))
          (or org-timegrid-org-show-repeaters
              (not (org-element-property :repeater-type timestamp)))
-         (not (seq-intersection org-timegrid-org-exclude-tags
-                                (org-timegrid-org--tags headline))))))
+         (or (null org-timegrid-org-exclude-tags)
+             (not (seq-intersection org-timegrid-org-exclude-tags
+                                    (org-timegrid-org--tags headline)))))))
 
 (defcustom org-timegrid-org-auto-save nil
   "Whether calendar edits immediately save their affected Org files.
@@ -749,7 +750,8 @@ an active timestamp in their title or own section.")
                  (put-text-property 0 (length display)
                                     'org-timegrid-columns columns display)
                  (puthash display (1+ (gethash display counts 0)) counts)
-                 (push (cons display (cons title marker)) candidates))))))))
+                 (push (cons display (cons title marker)) candidates))))
+           nil nil 'section))))
     ;; Keep identical titles selectable without adding context to every title.
     (mapcar (lambda (entry)
               (if (= (gethash (car entry) counts) 1)
@@ -760,13 +762,11 @@ an active timestamp in their title or own section.")
                       (cdr entry))))
             (nreverse candidates))))
 
-(defun org-timegrid-org--affix-entries (entries candidates)
-  "Align annotations for completion ENTRIES from CANDIDATES."
+(defun org-timegrid-org--affix-entries (entries columns-by-entry)
+  "Align annotations for completion ENTRIES using COLUMNS-BY-ENTRY."
   (let* ((rows (mapcar
                 (lambda (entry)
-                  (cons entry (get-text-property
-                               0 'org-timegrid-columns
-                               (car (assoc entry candidates)))))
+                  (cons entry (gethash entry columns-by-entry)))
                 entries))
          (widths (mapcar (lambda (column)
                            (apply #'max 0
@@ -790,8 +790,17 @@ an active timestamp in their title or own section.")
   "Read an eligible Org heading, or a title for a new capture entry.
 With MULTIPLE, return a list of entries using `completing-read-multiple'."
   (let* ((candidates (org-timegrid-org--heading-candidates))
+         columns-by-entry
          (affix (lambda (entries)
-                  (org-timegrid-org--affix-entries entries candidates)))
+                  (unless columns-by-entry
+                    (setq columns-by-entry (make-hash-table :test #'equal))
+                    ;; Keep the same first match as the completion alist.
+                    (dolist (candidate candidates)
+                      (let ((name (car candidate)))
+                        (unless (gethash name columns-by-entry)
+                          (puthash name (get-text-property 0 'org-timegrid-columns name)
+                                   columns-by-entry)))))
+                  (org-timegrid-org--affix-entries entries columns-by-entry)))
          (table (lambda (string predicate action)
                   (if (eq action 'metadata)
                       `(metadata (category . org-timegrid-entry)
@@ -1801,7 +1810,8 @@ Other planned timestamps remain unbounded so repeaters can expand later."
                 (nconc (org-timegrid-org--mark-latest-done
                         (org-timegrid-org--headline-schedule file headline history)
                         (org-element-property :todo-keyword headline))
-                       events)))))
+                       events))))
+      nil nil 'section)
     (nreverse events)))
 
 (defvar-local org-timegrid-org--events-cache nil)

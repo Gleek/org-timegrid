@@ -16,6 +16,11 @@
       (should-not (string-match-p "Offscreen" bounded))
       (should (string-match-p "height=\"50\"" bounded))
       (should (equal svg before))
+      (should (equal-including-properties
+               (org-timegrid-svg-bounded-fragment
+                (org-timegrid--svg-fragment (car (dom-children svg)))
+                '(0 0 200 400))
+               (org-timegrid--svg-xml (car (dom-children svg)))))
       (should (equal (org-timegrid-svg-bounded-fragment (concat fragment fragment)
                                                       '(0 0 100 50))
                      (concat bounded bounded)))

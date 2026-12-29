@@ -312,10 +312,13 @@ INNER omits the root SVG element.  Callers must not modify the string or tree."
      ((or (dom-attr node 'rx) (dom-attr node 'ry) (not (zerop stroke))) node)
      (t
       ;; Cropping a plain fill also removes offscreen height from image keys.
-      (let ((copy (cons 'rect (cons (copy-tree (dom-attributes node)) (dom-children node)))))
-        (cl-mapc (lambda (attribute value) (dom-set-attribute copy attribute value))
-                 '(x y width height) (org-timegrid--svg-intersection box bounds))
-        copy)))))
+      (let ((intersection (org-timegrid--svg-intersection box bounds)))
+        (if (equal box intersection)
+            node
+          (let ((copy (cons 'rect (cons (copy-tree (dom-attributes node)) (dom-children node)))))
+            (cl-mapc (lambda (attribute value) (dom-set-attribute copy attribute value))
+                     '(x y width height) intersection)
+            copy)))))))
 
 (defun org-timegrid--svg-cull-text (node bounds clips stroke)
   "Keep NODE's text visible in BOUNDS, respecting CLIPS and STROKE.
@@ -351,11 +354,16 @@ CLIPS maps text clip IDs to rectangles.  Preserve unknown drawing effects."
                     '(transform style filter mask clipPathUnits marker-start
                       marker-mid marker-end textLength dx dy rotate))) node)
      ((memq tag '(svg g defs clipPath))
-      (let ((children (delq nil (mapcar (lambda (child)
-                                        (when (listp child)
-                                          (org-timegrid--svg-cull child bounds clips)))
-                                      (dom-children node)))))
-        (when children (cons tag (cons (dom-attributes node) children)))))
+      (let (children changed)
+        (dolist (child (dom-children node))
+          (let ((visible (and (listp child)
+                              (org-timegrid--svg-cull child bounds clips))))
+            (unless (eq child visible) (setq changed t))
+            (when visible (push visible children))))
+        (when children
+          (if changed
+              (cons tag (cons (dom-attributes node) (nreverse children)))
+            node))))
      ((eq tag 'rect) (org-timegrid--svg-cull-rect node bounds stroke))
      ((eq tag 'text) (org-timegrid--svg-cull-text node bounds clips stroke))
      (t node))))
@@ -381,8 +389,10 @@ BOUNDS is (X Y WIDTH HEIGHT).  Untagged XML is preserved for compatibility."
                                                    (not (dom-attr clip 'clipPathUnits)))
                                          collect (cons (dom-attr clip 'id) box)))
                          (visible (org-timegrid--svg-cull tree bounds clips)))
-                    (when visible
-                      (org-timegrid--svg-xml visible (eq (dom-tag visible) 'svg))))) pieces)
+                    (cond
+                     ((and (eq visible tree) (not (eq (dom-tag tree) 'svg)))
+                      (substring-no-properties fragment start end))
+                     (visible (org-timegrid--svg-xml visible (eq (dom-tag visible) 'svg)))))) pieces)
           (setq start end)))
       (apply #'concat (nreverse pieces)))))
 
