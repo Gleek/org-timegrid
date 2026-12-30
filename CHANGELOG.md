@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Move one-off blocks across dates without changing repeat history. Rejected
+  mouse and keyboard moves reselect the original block.
+
 ## v0.1.2 — 2026-12-11
 
 - Show diary expressions on matching dates, including those in Org properties.

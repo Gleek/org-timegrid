@@ -1134,41 +1134,78 @@ ALL-DAY selects date-only output; CANCELLED makes the timestamp inactive."
                                 ?> ?\] (subst-char-in-string ?< ?\[ text)))
         text))))
 
-(defun org-timegrid-org--history-gap-p (event target origin)
-  "Check that moving EVENT from ORIGIN to TARGET preserves earlier history.
-TARGET and ORIGIN are midnight boundaries."
+(defun org-timegrid-org--history-anchors (event)
+  "Read the history of the heading containing EVENT."
   (let* ((source (org-timegrid-event-source event))
          (marker (plist-get source :marker)))
     (org-with-point-at marker
       (org-back-to-heading t)
-      (not
-       (seq-some
-        (lambda (anchor)
-          (let ((base (org-timegrid-event-start anchor)))
-            (or
-             ;; Another anchor would cut off the moved series, even if cancelled.
-             (and (<= target base (+ origin 1439))
-                  (not (equal marker (plist-get (org-timegrid-event-source anchor) :marker))))
-             (when-let* (((< base origin))
-                         (occurrence (car (org-timegrid-org--expand-event anchor target nil))))
-               (< (org-timegrid-event-start occurrence) origin)))))
-        (org-timegrid-org--headline-schedule
-         (plist-get source :file) (org-timegrid-org--parse-heading-at-point) t))))))
+      (org-timegrid-org--headline-schedule
+       (plist-get source :file) (org-timegrid-org--parse-heading-at-point) t))))
+
+(defun org-timegrid-org--history-gap-p (anchors marker earlier later)
+  "Check that ANCHORS between EARLIER and LATER leave room to move MARKER.
+EARLIER and LATER are midnight boundaries."
+  (not
+   (seq-some
+    (lambda (anchor)
+      (let ((base (org-timegrid-event-start anchor))
+            (same-source (equal marker
+                                (plist-get (org-timegrid-event-source anchor) :marker))))
+        (or
+         ;; Another anchor could cut off the moved series, even if cancelled.
+         (and (not same-source) (<= earlier base (+ later 1439)))
+         (when-let* (((and (< base later)
+                          (or (not same-source)
+                              (plist-get (org-timegrid-event-metadata anchor) :repeater-type))))
+                     (occurrence (car (org-timegrid-org--expand-event anchor earlier nil))))
+           (< (org-timegrid-event-start occurrence) later)))))
+    anchors)))
 
 (defun org-timegrid-org--validate-history-range (event start end all-day scope)
-  "Check that EVENT can be edited to START and END with ALL-DAY and SCOPE."
+  "Validate the edit and return non-nil if EVENT's old cutoff must stay."
   (when (and (eq (plist-get (org-timegrid-event-metadata event) :repeater-unit) 'hour)
              (not (eq scope 'all)))
     (user-error "Hourly history repeaters currently support only All edits"))
-  (let ((target-day (* 1440 (floor start 1440)))
-        (old-day (* 1440 (floor (org-timegrid-event-start event) 1440))))
-    (when (and (not (eq scope 'all)) (/= target-day old-day))
-      (unless (and (eq scope 'future) (< target-day old-day))
-        (user-error "Scoped history edits must stay on the occurrence's date"))
-      (unless (org-timegrid-org--history-gap-p event target-day old-day)
-        (user-error "Moving this series earlier would change existing history"))))
   (when (and all-day (not (org-timegrid-org--all-day-range-p start end)))
-    (user-error "All-day ranges must span whole days")))
+    (user-error "All-day ranges must span whole days"))
+  (let* ((old-start (org-timegrid-event-start event))
+         (old-day (* 1440 (floor old-start 1440)))
+         (target-day (* 1440 (floor start 1440))))
+    (when (and (not (eq scope 'all)) (/= target-day old-day))
+      (unless (or (eq scope 'direct)
+                  (and (eq scope 'future) (< target-day old-day)))
+        (user-error "Scoped history edits must stay on the occurrence's date"))
+      (let* ((anchors (org-timegrid-org--history-anchors event))
+             (marker (plist-get (org-timegrid-event-source event) :marker))
+             (direct (eq scope 'direct))
+             ;; The same start can share an existing one-off cutoff.
+             (cutoffs (when direct
+                        (seq-filter
+                         (lambda (anchor)
+                           (let ((metadata (org-timegrid-event-metadata anchor)))
+                             (and (plist-get metadata :cancelled)
+                                  (not (plist-get metadata :repeater-type))
+                                  (member (org-timegrid-event-start anchor)
+                                          (list old-start start)))))
+                         anchors))))
+        (unless (org-timegrid-org--history-gap-p
+                 (seq-difference anchors cutoffs #'eq) marker
+                 (min target-day old-day) (max target-day old-day))
+          (user-error (if direct
+                          "Moving this block would change existing history"
+                        "Moving this series earlier would change existing history")))
+        (and direct
+             (not (seq-some (lambda (cutoff) (= old-start (org-timegrid-event-start cutoff)))
+                            cutoffs))
+             (seq-some
+              (lambda (anchor)
+                (let* ((metadata (org-timegrid-event-metadata anchor))
+                       (cutoff (plist-get metadata :history-until)))
+                  (and cutoff
+                       (= cutoff (org-timegrid-org--history-boundary
+                                  old-start (plist-get metadata :repeater-unit))))))
+              anchors))))))
 
 (defun org-timegrid-org--history-occurrence (event timestamp &optional single)
   "Format EVENT's occurrence using TIMESTAMP, dropping recurrence if SINGLE."
@@ -1242,12 +1279,24 @@ SCOPE, when non-nil, supplies the edit scope without prompting."
          (timestamp (org-timegrid-org--timestamp-at-marker marker))
          (all-day (if time-kind (eq time-kind 'all-day)
                     (org-timegrid-event-all-day event)))
-         location)
+         location cutoff)
     (org-timegrid-org--validate-event-source event timestamp)
-    (org-timegrid-org--validate-history-range event start end all-day scope)
+    (when (org-timegrid-org--validate-history-range event start end all-day scope)
+      (setq cutoff (org-timegrid-org--history-replacement
+                    timestamp (org-timegrid-event-start event)
+                    (org-timegrid-event-end event) (org-timegrid-event-all-day event)
+                    t t)))
     (org-timegrid-org--with-edit marker
       (setq location (org-timegrid-org--write-history-range
-                      event timestamp start end all-day scope deleting)))
+                      event timestamp start end all-day scope deleting))
+      (when cutoff
+        (let ((moved (car location)))
+          (set-marker-insertion-type moved t)
+          (org-back-to-heading t)
+          (org-end-of-meta-data t)
+          (unless (bolp) (insert "\n"))
+          (insert cutoff "\n")
+          (set-marker-insertion-type moved nil))))
     (org-timegrid-org--sync-history-event event location start end all-day scope)))
 
 (defun org-timegrid-org--timestamp-region (timestamp kind)

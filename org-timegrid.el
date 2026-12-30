@@ -805,6 +805,19 @@ SOURCE-EVENT identifies an entry to reuse, and TARGET selects its destination."
         (org-timegrid--backend-update block)))
      (t (org-timegrid--clear-preview)))))
 
+(defun org-timegrid--commit-proposal (proposal)
+  "Apply PROPOSAL, or recover from a user error and return its message."
+  (org-timegrid--with-update nil
+    (condition-case err
+        (progn (org-timegrid--apply proposal) nil)
+      (user-error
+       (setq org-timegrid--edit-context nil)
+       (org-timegrid--clear-preview)
+       (when-let* ((original (org-timegrid--block
+                              (org-timegrid--operation-replace-id proposal))))
+         (org-timegrid--goto-block original nil t))
+       (error-message-string err)))))
+
 (defun org-timegrid-click (event)
   "Put the cursor where SVG mouse EVENT landed.
 Clicking a block moves the cursor to that block's own first slot, which is
@@ -1028,9 +1041,8 @@ CLICK-FUNCTION handles a press that never becomes a drag."
                   (setq finished 'cancelled))))))
           (unless (eq finished 'cancelled)
             (if dragged
-                (condition-case err
-                    (org-timegrid--apply (funcall proposal-function origin end-target))
-                  (user-error (setq failure (error-message-string err))))
+                (setq failure (org-timegrid--commit-proposal
+                               (funcall proposal-function origin end-target)))
               (funcall click-function origin-position))))
       (org-timegrid--clear-preview))
     (when failure
@@ -1560,8 +1572,9 @@ visited from left to right."
                            (< ls rs)))))))))
     result))
 
-(defun org-timegrid--goto-block (block &optional day)
-  "Select BLOCK at its first visible slot, or its segment on DAY."
+(defun org-timegrid--goto-block (block &optional day quiet)
+  "Select BLOCK at its first visible slot, or its segment on DAY.
+With QUIET, omit the selection message."
   (org-timegrid--with-update nil
     (let* ((day (or day (max 0 (min (org-timegrid--last-day-index)
                                     (org-timegrid-block-day block)))))
@@ -1582,7 +1595,7 @@ visited from left to right."
       (setf (org-timegrid--calendar-state-selected-id org-timegrid--state)
             (org-timegrid-block-id block))
       (setf (org-timegrid--calendar-state-cursor-visible org-timegrid--state) t)
-      (org-timegrid--cursor-moved))))
+      (unless quiet (org-timegrid--cursor-moved)))))
 
 (defun org-timegrid--move-selection (direction)
   "Select the next block in DIRECTION across the visible week.
@@ -1712,10 +1725,11 @@ lane after an edit changes its layout."
                  (day (org-timegrid-block-day block))
                  (minute (org-timegrid-block-start block)))
             (org-timegrid--with-update nil
-              (org-timegrid--apply proposal)
-              (org-timegrid--follow-block
-               (org-timegrid-event-id (org-timegrid-block-event block))
-               day minute (org-timegrid-block-all-day-p block)))))))))
+              (if-let* ((failure (org-timegrid--commit-proposal proposal)))
+                  (message "%s" failure)
+                (org-timegrid--follow-block
+                 (org-timegrid-event-id (org-timegrid-block-event block))
+                 day minute (org-timegrid-block-all-day-p block))))))))))
 
 (defun org-timegrid--schedule-keyboard-commit ()
   "Restart the idle timer that commits keyboard block movement."
